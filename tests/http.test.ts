@@ -71,3 +71,41 @@ test('API applies canonical writes, query validation, replay, and quality coordi
   const verified=await post('/verify',exported.packets[0]);
   assert.equal((await verified.json() as {valid:boolean}).valid,true);
 });
+
+test('API serves multi-party dialogue turns and certainty-aware speaker/addressee search', async t=>{
+  const {dialogueMaterial}=await import('./support.js');
+  const fixture=dialogueMaterial();
+  const desk=new (await import('../src/repository.js')).Repository(':memory:',fixture.registryInput);
+  const server=exhibitServer(desk);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(async()=>{
+    const complete=once(server,'close');
+    server.close();
+    await complete;
+    desk.close();
+  });
+  const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
+  const post=(path:string,payload:unknown)=>fetch(base+path,{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+  const write=await post('/documents',fixture.doc);
+  assert.equal(write.status,201);
+  await post('/editions',{id:'Dlg',documents:[{id:'Dialog',revision:1}]});
+  const analysis=await (await fetch(base+'/documents/Dialog/1')).json() as {
+    analysis:{dialogues:unknown[];turns:unknown[]}};
+  assert.equal(analysis.analysis.dialogues.length,1);
+  assert.equal(analysis.analysis.turns.length,6);
+  // 确知说话人检索
+  const resolved=await post('/editions/Dlg/search',{person:'Fei',certainty:'resolved'});
+  const resolvedBody=await resolved.json() as {total:number;matches:{row:{personCertainty:string}}[]};
+  assert.ok(resolvedBody.total>=2);
+  assert.ok(resolvedBody.matches.every(m=>m.row.personCertainty==='resolved'));
+  // 受话人检索
+  const addressed=await post('/editions/Dlg/search',{addressee:'Fei',certainty:'resolved'});
+  const addressedBody=await addressed.json() as {total:number;matches:{row:{addressee:string}}[]};
+  assert.ok(addressedBody.total>=2);
+  assert.ok(addressedBody.matches.every(m=>m.row.addressee==='Fei'));
+  // 未知查询字段仍被拒绝
+  const bad=await post('/editions/Dlg/search',{person:'Fei',bogus:1});
+  assert.equal(bad.status,400);
+});

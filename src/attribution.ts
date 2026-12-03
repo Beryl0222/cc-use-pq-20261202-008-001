@@ -47,6 +47,13 @@ export class Attribution {
     return this.named(tag,scope.anchor,span);
   }
 
+  addressee(scope:ParsedScope):Mention|null {
+    const tag=scope.depth?scope.cue?.addressee:undefined;
+    if(!tag) return null;
+    const span={start:scope.start,end:scope.start};
+    return this.named(tag,scope.anchor,span);
+  }
+
   resolveMention(mention:Mention,years:YearRange|null) {
     const candidates=this.exact.get(normalize(mention.surface))??[];
     return resolve(candidates,years,mention,mention.surface,'alias');
@@ -59,11 +66,12 @@ export class Attribution {
   }
 }
 
-const pronouns=/(本人|我|吾|余|他|她|其)(?!(?:们|等))/gu;
+const pronouns=/(本人|我|吾|余|你|妳|汝|尔|爾|他|她|其)(?!(?:们|等))/gu;
 const first=new Set(['本人','我','吾','余']);
+const second=new Set(['你','妳','汝','尔','爾']);
 
-export function pronoun(doc:Document, span:Span, speaker:Mention|null, recent:Mention[],
-  locallyNamed:Mention[], previousBoundary:number):Mention[] {
+export function pronoun(doc:Document, span:Span, speaker:Mention|null, addressee:Mention|null,
+  recent:Mention[], locallyNamed:Mention[], previousBoundary:number):Mention[] {
   const segment=doc.text.slice(span.start,span.end);
   const hits=[];
   for(const term of segment.matchAll(pronouns)) {
@@ -72,6 +80,8 @@ export function pronoun(doc:Document, span:Span, speaker:Mention|null, recent:Me
     let values:Mention[]=[];
     if(first.has(term[0])) {
       if(speaker) values=[speaker];
+    } else if(second.has(term[0])) {
+      if(addressee) values=[addressee];
     } else {
       const inClause=locallyNamed.filter(item=>item.end<=start&&item.start>=previousBoundary);
       values=inClause.length?inClause:recent;

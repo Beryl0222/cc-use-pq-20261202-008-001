@@ -3,6 +3,7 @@ import type { Analysis,Document,Mention,Registry,Scope,Span,Statement,YearRange 
 import { clauses,quotes } from './quotes.js';
 import { dates,timeAt } from './time.js';
 import { Lexicon,makeShadow } from './shadow.js';
+import { solveDialogues } from './dialogue.js';
 
 function punctuation(text:string,mark:Span,index:number) {
   const n=index>=0&&index<text.length?text[index]:'';
@@ -47,19 +48,28 @@ export function analyse(doc:Document,registry:Registry):Analysis {
   for(const rule of registry.predicates) for(const form of rule.forms) predicates.add(form,rule.id);
   const scopes=new Map<string,Scope>();
   const context=new Map<string,Context>();
+  const scopeAddressee=new Map<string,Mention|null>();
   for(const parsed of quotation.scopes) {
     const {cue:_,...scope}=parsed;
     const complete={...scope,speaker:attributor.speaker(parsed,doc)};
     scopes.set(scope.id,complete);
     context.set(scope.id,{years:scope.anchor,subjects:[]});
+    scopeAddressee.set(scope.id,attributor.addressee(parsed));
   }
+  const clauseList=clauses(doc,quotation.scopes);
+  const solved=solveDialogues(doc,quotation.scopes,clauseList,attributor,
+    new Map(quotation.scopes.map(parsed=>[parsed.id,scopes.get(parsed.id)!.speaker])),
+    scopeAddressee,quotation.issues);
   const issues=[...quotation.issues];
   const mentions:Mention[]=[];
   const statements:Statement[]=[];
-  for(const clause of clauses(doc,quotation.scopes)) {
+  for(const clause of clauseList) {
     const {start,end}=clause;
     const active=scopes.get(clause.scope)!;
     const memory=context.get(clause.scope)!;
+    const turn=solved.byScope.get(clause.scope)??null;
+    const turnSpeaker=turn?solved.speakerOf.get(turn.scope)??active.speaker:active.speaker;
+    const turnAddressee=turn?solved.addresseeOf.get(turn.scope)??null:null;
     const raw=doc.text.slice(start,end);
     const shadow=makeShadow(raw,start);
     const d=dates(raw,start,memory.years);
@@ -68,7 +78,7 @@ export function analyse(doc:Document,registry:Registry):Analysis {
       const position=timeAt(d.tags,found.start,memory.years);
       return attributor.resolveMention(found,position.years);
     });
-    const pronominal=pronoun(doc,clause,active.speaker,memory.subjects,named,start);
+    const pronominal=pronoun(doc,clause,turnSpeaker,turnAddressee,memory.subjects,named,start);
     const seen=[...named,...pronominal].sort((a,b)=>a.start-b.start||a.end-b.end);
     mentions.push(...seen);
     const triggers=predicates.matches(shadow);
@@ -79,7 +89,11 @@ export function analyse(doc:Document,registry:Registry):Analysis {
       const nearby=seen.filter(item=>item.start>=left&&item.end<=trigger.start);
       const last=nearby.at(-1);
       let subject=last?.how==='pronoun'?last:uniqueSubject(nearby);
-      if(!subject&&active.speaker) subject=active.speaker;
+      if(!subject&&turnSpeaker) subject=turnSpeaker;
+      let addressee:Mention|null=null;
+      const secondPerson=nearby.find(item=>item.how==='pronoun'&&/^(你|妳|汝|尔|爾)$/.test(item.surface));
+      if(secondPerson) addressee=secondPerson;
+      else addressee=turnAddressee;
       const time=timeAt(d.tags,trigger.start,memory.years);
       const position=semanticPosition(doc.text,clause,trigger,clause.question);
       const warnings=[...time.warnings];
@@ -88,7 +102,8 @@ export function analyse(doc:Document,registry:Registry):Analysis {
       if(active.voice==='unclear') warnings.push('voice-not-established');
       statements.push({
         id:active.id+'/'+trigger.start+'/'+verb,passage:active.passage,scope:active.id,voice:active.voice,
-        position,verb,trigger,subject,evidence:raw,start,end,years:time.years,timeSource:time.timeSource,warnings,
+        position,verb,trigger,subject,addressee,turn:turn?.id??null,evidence:raw,start,end,
+        years:time.years,timeSource:time.timeSource,warnings,
       });
     }
     if(named.length) memory.subjects=named;
@@ -96,5 +111,6 @@ export function analyse(doc:Document,registry:Registry):Analysis {
   }
   issues.sort((a,b)=>a.start-b.start||a.end-b.end||a.code.localeCompare(b.code));
   return {revision:doc.revision,document:doc.id,registry:registry.id,offsets:'utf16',
-    scopes:[...scopes.values()],mentions,statements,issues};
+    scopes:[...scopes.values()],mentions,statements,
+    dialogues:solved.dialogues,turns:solved.turns,issues};
 }

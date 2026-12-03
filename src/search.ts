@@ -7,6 +7,8 @@ import { makeShadow, normalize, original, terms } from './shadow.js';
 interface Query {
   text:string;
   person:string|null;
+  addressee:string|null;
+  certainty:'all'|'resolved'|'possible';
   verb:string|null;
   voices:Voice[];
   positions:Position[];
@@ -18,7 +20,7 @@ interface Query {
 
 export function readQuery(raw:unknown):Query {
   const data=object(raw,'query');
-  fields(data,['text','person','verb','voices','positions','years','quotedPhrase','limit','collapse'],'query');
+  fields(data,['text','person','addressee','certainty','verb','voices','positions','years','quotedPhrase','limit','collapse'],'query');
   let years:YearRange|null=null;
   if(data.years!==undefined) {
     const limits=object(data.years,'years');
@@ -33,7 +35,10 @@ export function readQuery(raw:unknown):Query {
   const phrase=data.quotedPhrase===undefined?null:word(data.quotedPhrase,'quotedPhrase',80);
   need(!text||terms(text).length,'empty-search','全文关键词缺少可索引字符');
   need(!phrase||normalize(phrase).length>0,'empty-search','引语不能为空');
-  return { text,person:data.person===undefined?null:key(data.person,'person'),
+  return { text,
+    person:data.person===undefined?null:key(data.person,'person'),
+    addressee:data.addressee===undefined?null:key(data.addressee,'addressee'),
+    certainty:data.certainty===undefined?'all':choice(data.certainty,['all','resolved','possible'],'certainty'),
     verb:data.verb===undefined?null:key(data.verb,'verb'), voices:[...new Set(selectedVoices)],
     positions:[...new Set(selectedPositions)], years,quotedPhrase:phrase,collapse:data.collapse!==false,
     limit:data.limit===undefined?20:integer(data.limit,'limit',1,100) };
@@ -45,10 +50,30 @@ function counts(input:string[]) {
   return result;
 }
 
+function certaintyMatch(row:Evidence,query:Query):boolean {
+  if(query.certainty==='all') return true;
+  if(query.person) return row.personCertainty===query.certainty;
+  return Boolean(row.person&&row.personCertainty===query.certainty);
+}
+
 function candidate(row:Evidence,query:Query) {
   const s=row.statement;
-  return row.resolution!=='suppressed'&&(!query.person||row.person===query.person)&&
-    (!query.verb||s.verb===query.verb)&&(!query.voices.length||query.voices.includes(s.voice))&&
+  if(row.resolution==='suppressed') return false;
+  if(query.person) {
+    if(query.certainty==='resolved') {
+      if(row.person!==query.person||row.personCertainty!=='resolved') return false;
+    } else if(query.certainty==='possible') {
+      if(!row.personCandidates.includes(query.person)) return false;
+    } else if(row.person!==query.person) return false;
+  } else if(!certaintyMatch(row,query)) return false;
+  if(query.addressee) {
+    if(query.certainty==='resolved') {
+      if(row.addressee!==query.addressee||row.addresseeCertainty!=='resolved') return false;
+    } else if(query.certainty==='possible') {
+      if(!row.addresseeCandidates.includes(query.addressee)) return false;
+    } else if(row.addressee!==query.addressee) return false;
+  }
+  return (!query.verb||s.verb===query.verb)&&(!query.voices.length||query.voices.includes(s.voice))&&
     (!query.positions.length||query.positions.includes(s.position))&&
     (!query.years||Boolean(s.years&&inYears(s.years,query.years)));
 }
@@ -152,6 +177,12 @@ export class Search {
       facets:{voice:facet(matches,row=>row.statement.voice),position:facet(matches,row=>row.statement.position)},
       matches:page.slice(0,query.limit).map(match=>({
         ...match,groupSize:representatives.get(match.row.lineage)!.length,
+        addressee:match.row.addressee,
+        personCandidates:match.row.personCandidates,
+        addresseeCandidates:match.row.addresseeCandidates,
+        personCertainty:match.row.personCertainty,
+        addresseeCertainty:match.row.addresseeCertainty,
+        dialogue:match.row.dialogue,
       })),
     };
   }

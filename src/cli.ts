@@ -45,6 +45,28 @@ const actions:Record<string,Action>={
     }},
   replay:{args:['edition'],description:'重放归属与检索证据，核对封存结果',
     run:(repo,[id])=>repo.replay(key(id,'edition'))},
+  dialogue:{args:['id','revision'],description:'输出多人对话的轮次、说话/受话候选与依据区间',
+    run:(repo,[id,revision])=>{
+      need(/^\d{1,5}$/.test(revision)&&Number(revision)>=1&&Number(revision)<=10000,
+        'invalid-revision','文稿版本须为有效序号');
+      const data=repo.document(key(id,'document'),Number(revision));
+      return {
+        document:data.document.id,revision:data.document.revision,
+        dialogues:data.analysis.dialogues,
+        turns:data.analysis.turns.map(turn=>({
+          id:turn.id,dialogue:turn.dialogue,index:turn.index,depth:turn.depth,
+          participants:turn.participants,continuation:turn.continuation,
+          startsDialogue:turn.startsDialogue,
+          speaker:turn.speaker,addressee:turn.addressee,
+          evidenceSpans:turn.evidenceSpans.map(span=>({...span,
+            text:data.document.text.slice(span.start,span.end)})),
+          priorTurns:data.analysis.turns
+            .filter(other=>other.dialogue===turn.dialogue&&other.index<turn.index).map(other=>other.id),
+          nestedScopes:turn.nestedScopes,
+        })),
+        issues:data.analysis.issues,
+      };
+    }},
 };
 
 function help() {

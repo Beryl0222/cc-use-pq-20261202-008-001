@@ -30,9 +30,20 @@ export function inspectWindow(doc:Document,analysis:Analysis,raw:unknown) {
     id:item.id,scope:item.scope,verb:item.verb,span:{start:item.start,end:item.end},
     trigger:item.trigger,triggerInWindow:includes(item.trigger,w),complete:includes(item,w),
     displayed:clipped(item,w),position:item.position,years:item.years,
+    addressee:item.addressee,turn:item.turn,
+  }));
+  const turns=analysis.turns.filter(item=>shares(item,w)).map(item=>({
+    id:item.id,dialogue:item.dialogue,index:item.index,scope:item.scope,
+    participants:item.participants,speaker:item.speaker,addressee:item.addressee,
+    continuation:item.continuation,startsDialogue:item.startsDialogue,
+    clipped:clipped(item,w),extent:{start:item.start,end:item.end},
+  }));
+  const dialogues=analysis.dialogues.filter(item=>shares(item,w)).map(item=>({
+    id:item.id,explicit:item.explicit,participants:item.participants,turns:item.turns,
+    clipped:clipped(item,w),extent:{start:item.start,end:item.end},
   }));
   const body={document:doc.id,version:doc.revision,window:w,coordinates:'utf16',text:doc.text.slice(w.start,w.end),
-    scopes:covering,mentions:marks,statements,
+    scopes:covering,mentions:marks,statements,dialogues,turns,
     issues:analysis.issues.filter(item=>shares(item,w)),
   };
   return {...body,digest:digest(body)};

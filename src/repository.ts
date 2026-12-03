@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS editions (
 ) STRICT;
 `;
 const limit=10_000;
-const engine='voice-index-v1';
+const engine='voice-index-v2';
 
 interface VersionRow {
   document:string;

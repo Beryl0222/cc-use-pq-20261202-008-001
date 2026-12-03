@@ -35,8 +35,53 @@ export interface Passage extends Span {
 
 export interface Cue extends Span {
   speaker?: string;
+  addressee?: string;
   world?: Voice;
   anchor?: YearRange;
+}
+
+export type Certainty = 'resolved' | 'possible';
+
+export interface DialogueMark extends Span {
+  id: string;
+  participants: string[];
+}
+
+export interface TurnMark extends Span {
+  id: string;
+  dialogue?: string;
+  speaker?: string;
+  addressee?: string;
+  continuation?: boolean;
+}
+
+export interface TurnAttribution {
+  person: string;
+  certainty: Certainty;
+  basis: string;
+  span: Span;
+}
+
+export interface DialogueTurn extends Span {
+  id: string;
+  dialogue: string;
+  index: number;
+  scope: string;
+  depth: number;
+  participants: string[];
+  speaker: TurnAttribution[];
+  addressee: TurnAttribution[];
+  evidenceSpans: Span[];
+  nestedScopes: string[];
+  continuation: boolean;
+  startsDialogue: boolean;
+}
+
+export interface Dialogue extends Span {
+  id: string;
+  explicit: boolean;
+  participants: string[];
+  turns: string[];
 }
 
 export interface Document {
@@ -49,6 +94,8 @@ export interface Document {
   lineage: string;
   passages: Passage[];
   cues: Cue[];
+  dialogues: DialogueMark[];
+  turnMarks: TurnMark[];
 }
 
 export interface Shadow extends Span {
@@ -83,6 +130,8 @@ export interface Statement extends Span {
   verb: string;
   trigger: Span;
   subject: Mention | null;
+  addressee: Mention | null;
+  turn: string | null;
   evidence: string;
   years: YearRange | null;
   timeSource: 'explicit' | 'relative' | 'context' | 'unknown';
@@ -97,6 +146,8 @@ export interface Analysis {
   scopes: Scope[];
   mentions: Mention[];
   statements: Statement[];
+  dialogues: Dialogue[];
+  turns: DialogueTurn[];
   issues: { code: string; start: number; end: number }[];
 }
 

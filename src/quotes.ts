@@ -22,7 +22,12 @@ function base(section:Passage): ParsedScope {
 }
 
 function inherited(current:Voice, tag:Voice|undefined) {
-  if (current==='visitor'||current==='reenactment') return current;
+  // 现代访客/重演框架中的嵌套引语，即使被贴了历史声音标签，也不得提升为历史证据，
+  // 以免现代文本进入历史反证；显式标注只在不会跨越现代/历史边界时才生效。
+  if (current==='visitor'||current==='reenactment') {
+    if(tag==='visitor'||tag==='reenactment') return tag;
+    return current;
+  }
   if (current==='tradition'&&tag!=='visitor'&&tag!=='reenactment') return 'tradition';
   return tag??(current==='narration'?'unclear':current);
 }

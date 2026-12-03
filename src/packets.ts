@@ -3,7 +3,6 @@ import { need,splitBoundary } from './model.js';
 import type { Analysis,Document,Span } from './model.js';
 import { digest } from './evidence.js';
 import type { Evidence } from './evidence.js';
-
 function lineAt(text:string,offset:number) {
   const start=offset===0?-1:text.lastIndexOf('\n',offset-1);
   const line=text.slice(0,offset).split('\n').length;
@@ -32,17 +31,39 @@ function lineage(result:Analysis,match:Evidence) {
 export function packet(doc:Document,result:Analysis,row:Evidence,edition:string,editionDigest:string) {
   const scopes=lineage(result,row);
   const section=doc.passages.find(item=>item.id===row.statement.passage)!;
+  const turn=row.statement.turn?result.turns.find(item=>item.id===row.statement.turn):undefined;
+  const addresseeMention=row.statement.addressee;
+  const dialogue=turn?{
+    id:turn.id,dialogue:turn.dialogue,index:turn.index,
+    extent:excerpt(doc.text,{start:turn.start,end:turn.end}),
+    speaker:turn.speaker,addressee:turn.addressee,participants:turn.participants,
+    priorTurns:result.turns
+      .filter(other=>other.dialogue===turn.dialogue&&other.index<turn.index)
+      .map(other=>({id:other.id,extent:excerpt(doc.text,{start:other.start,end:other.end}),
+        speaker:other.speaker,addressee:other.addressee})),
+    nested:turn.nestedScopes.map(id=>{
+      const nested=result.scopes.find(scope=>scope.id===id)!;
+      return {id,extent:excerpt(doc.text,{start:nested.start,end:nested.end}),
+        speaker:nested.speaker,voice:nested.voice};
+    }),
+  }:null;
   const body={schema:1,edition,editionDigest,document:doc.id,revision:doc.revision,
     statement:row.statement.id,basis:row.basis,
     passage:excerpt(doc.text,section),
     evidence:excerpt(doc.text,row.statement),trigger:excerpt(doc.text,row.statement.trigger),
     subject:row.statement.subject&&row.statement.subject.end>row.statement.subject.start?
       excerpt(doc.text,row.statement.subject):null,
+    addressee:addresseeMention&&addresseeMention.end>addresseeMention.start?
+      excerpt(doc.text,addresseeMention):null,
+    dialogue,
     provenance:scopes.map(scope=>({
       id:scope.id,voice:scope.voice,anchor:scope.anchor,speaker:scope.speaker,
       depth:scope.depth,closed:scope.closed,
     })),
-    interpretation:{person:row.person,position:row.statement.position,years:row.statement.years,
+    interpretation:{person:row.person,addressee:row.addressee,
+      personCandidates:row.personCandidates,addresseeCandidates:row.addresseeCandidates,
+      personCertainty:row.personCertainty,addresseeCertainty:row.addresseeCertainty,
+      position:row.statement.position,years:row.statement.years,
       verb:row.statement.verb,review:row.review,resolution:row.resolution},
   };
   return {...body,fingerprint:digest(body)};

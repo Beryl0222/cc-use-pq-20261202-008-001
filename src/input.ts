@@ -1,5 +1,5 @@
-import { compareText, includes, kinds, need, splitBoundary, voices } from './model.js';
-import type { Cue, Document, Edition, Passage, Person, Registry, Review, YearRange } from './model.js';
+import { compareText, includes, kinds, need, shares, splitBoundary, voices } from './model.js';
+import type { Cue, DialogueMark, Document, Edition, Passage, Person, Registry, Review, TurnMark, YearRange } from './model.js';
 
 type ObjectInput = Record<string, unknown>;
 
@@ -110,18 +110,51 @@ function passage(raw: unknown, path: string, text: string, ref: Registry): Passa
 
 function cue(raw: unknown,path: string,text: string): Cue {
   const data=object(raw,path);
-  fields(data,['start','end','speaker','anchor','world'],path);
+  fields(data,['start','end','speaker','addressee','anchor','world'],path);
   return {
     ...sourceSpan(data,path,text),
     speaker:data.speaker===undefined?undefined:word(data.speaker,path+'.speaker',50),
+    addressee:data.addressee===undefined?undefined:word(data.addressee,path+'.addressee',50),
     anchor:data.anchor===undefined?undefined:yr(data.anchor,path+'.anchor'),
     world:data.world===undefined?undefined:choice(data.world,voices,path+'.world'),
   };
 }
 
+function personKey(raw:unknown,path:string,ref:Registry):string {
+  const value=key(raw,path);
+  need(ref.people.some(item=>item.id===value),'missing-person',path+' 引用了未登记人物');
+  return value;
+}
+
+function dialogueMark(raw:unknown,path:string,text:string,ref:Registry):DialogueMark {
+  const data=object(raw,path);
+  fields(data,['id','start','end','participants'],path);
+  return {
+    ...sourceSpan(data,path,text),
+    id:key(data.id,path+'.id'),
+    participants:unique(list(data.participants,path+'.participants',1,160,
+      (item,label)=>personKey(item,label,ref)),x=>x,path+'.participants'),
+  };
+}
+
+function turnMark(raw:unknown,path:string,text:string,ref:Registry):TurnMark {
+  const data=object(raw,path);
+  fields(data,['id','start','end','dialogue','speaker','addressee','continuation'],path);
+  need(data.continuation===undefined||typeof data.continuation==='boolean',
+    'invalid-value',path+'.continuation 应为布尔值');
+  return {
+    ...sourceSpan(data,path,text),
+    id:key(data.id,path+'.id'),
+    dialogue:data.dialogue===undefined?undefined:key(data.dialogue,path+'.dialogue'),
+    speaker:data.speaker===undefined?undefined:personKey(data.speaker,path+'.speaker',ref),
+    addressee:data.addressee===undefined?undefined:personKey(data.addressee,path+'.addressee',ref),
+    continuation:data.continuation===true,
+  };
+}
+
 export function document(raw: unknown, ref: Registry): Document {
   const data=object(raw,'document');
-  fields(data,['id','revision','parent','title','text','kind','lineage','passages','cues'],'document');
+  fields(data,['id','revision','parent','title','text','kind','lineage','passages','cues','dialogues','turnMarks'],'document');
   word(data.text,'text',100_000);
   const text=data.text as string;
   const revision=integer(data.revision,'revision',1,10000);
@@ -140,9 +173,32 @@ export function document(raw: unknown, ref: Registry): Document {
   for(const item of cues) {
     need(passages.some(p=>includes(item,p)),'cross-passage-cue','引语标记不能跨段');
   }
+  const dialogues=unique(list(data.dialogues??[],'dialogues',0,200,(x,f)=>dialogueMark(x,f,text,ref)),
+    item=>item.id,'dialogues').sort((a,b)=>a.start-b.start);
+  for(const mark of dialogues) {
+    need(passages.some(p=>includes(mark,p)),'cross-passage-dialogue','对话标记不能跨段');
+  }
+  for(let i=1;i<dialogues.length;i++) {
+    need(!shares(dialogues[i-1],dialogues[i]),'overlapping-dialogue','对话区间不能相互重叠');
+  }
+  const turnMarks=unique(list(data.turnMarks??[],'turnMarks',0,1200,(x,f)=>turnMark(x,f,text,ref)),
+    item=>item.id,'turnMarks').sort((a,b)=>a.start-b.start||b.end-a.end);
+  const dialogueIds=new Set(dialogues.map(item=>item.id));
+  for(const mark of turnMarks) {
+    need(passages.some(p=>includes(mark,p)),'cross-passage-turn','轮次标记不能跨段');
+    if(mark.dialogue!==undefined) {
+      need(dialogueIds.has(mark.dialogue),'unknown-dialogue','轮次标记引用了未登记对话');
+      const host=dialogues.find(item=>item.id===mark.dialogue)!;
+      need(includes(mark,host),'turn-outside-dialogue','轮次标记必须落在所注对话区间内');
+    }
+  }
+  for(let i=1;i<turnMarks.length;i++) {
+    need(!shares(turnMarks[i-1],turnMarks[i]),'overlapping-turn','轮次标记不能相互重叠');
+  }
   return {
     id:key(data.id,'document.id'),revision,parent:expected,title:word(data.title,'title',120),
     kind:choice(data.kind,kinds,'kind'),lineage:key(data.lineage,'lineage'),text,passages,cues,
+    dialogues,turnMarks,
   };
 }
 
